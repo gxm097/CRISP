@@ -143,9 +143,9 @@ CREATE TABLE Vulnerability
 
     Description TEXT,
 
-    Vendor VARCHAR(50),
+    Vendor VARCHAR(150),
 
-    Product VARCHAR(50),
+    Product VARCHAR(150),
 
     CVSSScore DECIMAL(3,1),
 

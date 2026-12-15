@@ -22,7 +22,7 @@
     const sidebar = document.createElement('aside');
     sidebar.className = 'sidebar';
     sidebar.innerHTML = `
-        <div class="crisp">Crisp</div>
+        <div class="crisp">C.R.I.S.P</div>
         ${mainPages.map(link).join('')}
         <a class="sign-out-tab" href="/logout">
             <img src="/icons/sign-out.png" alt="">

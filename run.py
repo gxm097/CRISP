@@ -9,10 +9,11 @@ scripts = [
     (ROOT / "cleaners" / "firewallClean.py", []),
     (ROOT / "cleaners" / "generalClean.py", []),
     (ROOT / "cleaners" / "loadInventory.py", ["--docker"]),
+    (ROOT / "agents" / "research" / "buildResearchSummary.py", []),
     (ROOT / "agents" / "research" / "researchAgent.py", []),
     (ROOT / "agents" / "reports" / "correlationCOPY.py", []),
     (ROOT / "agents" / "analyzerAgent.py", []),
-    #ROOT / "agents" / "qaAgent.py",
+    (ROOT / "agents" / "QAagent.py", []),
 ]
 
 for script, arguments in scripts:

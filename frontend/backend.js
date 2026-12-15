@@ -696,7 +696,7 @@ app.get('/api/assessments/snapshot', requireLogin, async (req, res) => {
 
     const assessments = assessmentResult.rows.map(row => ({
       AssessmentID: row.assessmentid,
-      AssessmentName: row.triggerType === 'Manual' ? 'Manual assessment' : 'Scheduled assessment',
+      AssessmentName: row.triggertype === 'Manual' ? 'Manual assessment' : 'Scheduled assessment',
       AssessmentStart: row.assessmentstart,
       AssessmentEnd: row.assessmentend,
       TriggerType: row.triggertype,
@@ -753,14 +753,17 @@ app.post('/api/assessments', requireLogin, async (req, res) => {
     try {
       const root = path.join(__dirname, '..');
       await runPython(path.join(root, 'agents', 'research', 'buildResearchSummary.py'));
-      await runPython(path.join(root, 'agents', 'research', 'researchAgent.py'));
+      // every step works on the assessment created above
+      await runPython(path.join(root, 'agents', 'research', 'researchAgent.py'), ['--assessment', String(assessmentId)]);
       await runPython(path.join(root, 'agents', 'reports', 'correlationCOPY.py'), ['--assessment', String(assessmentId)]);
-      await runPython(path.join(root, 'agents', 'analyzerAgent.py'));
+      await runPython(path.join(root, 'agents', 'analyzerAgent.py'), ['--assessment', String(assessmentId)]);
+      await runPython(path.join(root, 'agents', 'QAagent.py'), ['--assessment', String(assessmentId)]);
       await pool.query(`UPDATE Assessment SET AssessmentEnd = CURRENT_TIMESTAMP, Status = 'Completed' WHERE AssessmentID = $1 AND OrganizationID = $2`, [assessmentId, organizationId]);
     } catch (error) {
+      console.error(error);
       await pool.query(`UPDATE Assessment SET AssessmentEnd = CURRENT_TIMESTAMP, Status = 'Failed' WHERE AssessmentID = $1 AND OrganizationID = $2`, [assessmentId, organizationId]);
     }
-  })();
+  })().catch(error => console.error(error));
 });
 
 app.get('/api/assessments/:id', requireLogin, async (req, res) => {
@@ -1681,4 +1684,7 @@ app.delete('/api/assessment-schedules/:id', requireLogin, async (req, res) => {
 
 app.listen(3000, () => {
   console.log('Server running at http://localhost:3000');
+  // a run that was still going when the server stopped can never finish, and would block new runs
+  pool.query(`UPDATE Assessment SET AssessmentEnd = CURRENT_TIMESTAMP, Status = 'Failed' WHERE Status IN ('Pending', 'Running')`)
+    .catch(error => console.error(error));
 });

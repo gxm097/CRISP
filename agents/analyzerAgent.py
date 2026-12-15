@@ -1,3 +1,4 @@
+import argparse
 import json
 import os
 import anthropic
@@ -200,9 +201,10 @@ def saveAnalysisResult(correlationID, result):
 
     DSN.commit()
 
-def getPotentialCorrelations():
+def getPotentialCorrelations(assessmentID):
     with DSN.cursor() as cursor:
 
+        # no assessment id = every assessment, newest first
         cursor.execute("""
         SELECT
             CorrelationID,
@@ -211,8 +213,10 @@ def getPotentialCorrelations():
             VulnerabilityID,
             PotentiallyVulnerable
         FROM Correlation
-        WHERE PotentiallyVulnerable = TRUE;
-        """)
+        WHERE PotentiallyVulnerable = TRUE
+          AND (%s::int IS NULL OR AssessmentID = %s)
+        ORDER BY AssessmentID DESC, CorrelationID;
+        """, (assessmentID, assessmentID))
 
         rows = cursor.fetchall()
     return rows
@@ -330,12 +334,16 @@ def prepareAnalysisMessage(vulnerability, asset, affectedVersion):
 
     return assetMessage, vulnerabilityMessage
 
-def buildQuery(assetMessage, VulnerabilityMessage):
-    return ("Anayze this asset and vulnerability to determine if the asset is truly vulnerable: \nasset: " + 
+def buildQuery(assetMessage, vulnerabilityMessage):
+    return ("Anayze this asset and vulnerability to determine if the asset is truly vulnerable: \nasset: " +
             assetMessage + "\nVulnerability: " + vulnerabilityMessage)
 
 
-correlations = getPotentialCorrelations()
+parser = argparse.ArgumentParser(description="Analyze the potentially vulnerable correlations.")
+parser.add_argument("--assessment", type=int, help="only analyze correlations from this assessment id")
+args = parser.parse_args()
+
+correlations = getPotentialCorrelations(args.assessment)
 correlationCount = 0
 results = []
 for correlation in correlations:
@@ -354,7 +362,13 @@ for correlation in correlations:
 
         print("\nAnalyzing correlation:", correlationID)
         
-        result = getClaudeResponse(query)
+        try:
+            result = getClaudeResponse(query)
+        except Exception as error:
+            # one bad response should not stop the rest of the run
+            print("WARNING: analysis failed for correlation", correlationID, "-", error)
+            correlationCount += 1
+            continue
         print(result)
         if result is None:
             print("No Claude result returned")

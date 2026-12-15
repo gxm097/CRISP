@@ -126,7 +126,7 @@ def getFurtherReview():
         with connection.cursor(row_factory=dict_row) as cursor:
             cursor.execute("""
                 SELECT *
-                FROM FurtherReview;
+                FROM QAFurtherReview;
             """)
 
             return cursor.fetchall()
@@ -193,9 +193,14 @@ for finding in findings:
         vulnerabilityID
     )
 
-    analysis = getAnalysisResult(
-        correlation["correlationid"]
-    )
+    # the analyzer only covers some correlations, so a finding can have no analysis here
+    analysis = None
+    if correlation is not None:
+        analysis = getAnalysisResult(
+            correlation["correlationid"]
+        )
+    if analysis is None:
+        analysis = {"supportingevidence": [], "recommendations": []}
 
     lines.append("### " + str(vulnerability["cve"]))
     lines.append("")

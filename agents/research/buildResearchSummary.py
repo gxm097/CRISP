@@ -43,7 +43,7 @@ ORDER BY "assetCount" DESC
 
 
 def isFilenameProduct(product):
-    return any(product.startswith(name) for name in FILENAME_PRODUCTS)
+    return any(str(product or "").startswith(name) for name in FILENAME_PRODUCTS)
 
 
 def getProduct(product, sampleName):

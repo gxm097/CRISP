@@ -9,8 +9,14 @@ outputPath = ROOT / "tmp"
 outputPath.mkdir(exist_ok=True)
  
  
+def isFirewallFile(filePath):
+    # Firewall exports have a "Controller Counter" column, firewallClean.py handles those
+    with open(filePath, mode="r", encoding="utf-8", errors="ignore") as infile:
+        return "controller counter" in infile.readline().lower()
+
+
 def listFiles(inputPath):
-    return sorted(inputPath.glob("*csv"))
+    return [filePath for filePath in sorted(inputPath.glob("*csv")) if not isFirewallFile(filePath)]
  
  
 def getFileName(filePath):

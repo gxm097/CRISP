@@ -1,5 +1,7 @@
+import argparse
 import json
 import os
+import sys
 import anthropic
 import psycopg
 from pathlib import Path
@@ -255,8 +257,11 @@ def research(vendor, product, version, maxContinuations=5):
 
     checkSearchErrors(response.content)
 
-    text = next(block.text for block in response.content if block.type == "text")
-    return json.loads(text)
+    # the answer is the last text block, earlier ones can be notes between searches
+    texts = [block.text for block in response.content if block.type == "text"]
+    if not texts:
+        raise Exception("no text in the response, stop reason = " + str(response.stop_reason))
+    return json.loads(texts[-1])
 
 
 def getScore(cvss):
@@ -352,6 +357,10 @@ def saveTarget(cursor, assessment, source, target, result):
 
 
 
+parser = argparse.ArgumentParser(description="Research vulnerabilities for the marked targets.")
+parser.add_argument("--assessment", type=int, help="existing assessment id to save the results under")
+args = parser.parse_args()
+
 summary = json.loads(summaryFile.read_text(encoding="utf-8"))
 targets = [target for target in summary["targets"] if target["research"]]
 if LIMIT:
@@ -367,37 +376,57 @@ cursor.execute("SELECT SourceID FROM VulnerabilitySource WHERE SourceName = %s",
 source = cursor.fetchone()[0]
 
 
-cursor.execute("""
-    INSERT INTO Assessment (OrganizationID, AssessmentStart, TriggerType, Status)
-    VALUES (%s, CURRENT_TIMESTAMP, 'Manual', 'Running')
-    RETURNING AssessmentID
-    """, (ORGANIZATION,))
-assessment = cursor.fetchone()[0]
-connection.commit()
+if args.assessment:
+    # the web app already made the assessment and sets its status when the run ends
+    assessment = args.assessment
+else:
+    cursor.execute("""
+        INSERT INTO Assessment (OrganizationID, AssessmentStart, TriggerType, Status)
+        VALUES (%s, CURRENT_TIMESTAMP, 'Manual', 'Running')
+        RETURNING AssessmentID
+        """, (ORGANIZATION,))
+    assessment = cursor.fetchone()[0]
+    connection.commit()
 print("assessment id =", assessment)
 
 results = []
+failed = 0
 for number, target in enumerate(targets, start=1):
     print(number, "of", len(targets), "-", target["product"], target["version"])
 
-    result = research(target["vendor"], target["product"], target["version"])
-    result["assetCount"] = target["assetCount"]
-    result["assetType"] = target["assetType"]
-    results.append(result)
+    try:
+        result = research(target["vendor"], target["product"], target["version"])
+        result["assetCount"] = target["assetCount"]
+        result["assetType"] = target["assetType"]
 
+        saveTarget(cursor, assessment, source, target, result)
+        connection.commit()
+    except Exception as error:
+        # one bad target should not stop the rest of the run
+        connection.rollback()
+        failed += 1
+        print("WARNING: research failed for", target["product"], "-", error)
+        continue
+
+    results.append(result)
     print("   found", len(result["cves"]), "CVE(s)")
 
     outputFile.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
 
-    saveTarget(cursor, assessment, source, target, result)
+status = "Completed"
+if targets and failed == len(targets):
+    status = "Failed"
+
+if not args.assessment:
+    cursor.execute("""
+        UPDATE Assessment
+        SET AssessmentEnd = CURRENT_TIMESTAMP, Status = %s
+        WHERE AssessmentID = %s
+        """, (status, assessment))
     connection.commit()
 
-cursor.execute("""
-    UPDATE Assessment
-    SET AssessmentEnd = CURRENT_TIMESTAMP, Status = 'Completed'
-    WHERE AssessmentID = %s
-    """, (assessment,))
-connection.commit()
+if status == "Failed":
+    sys.exit("ERROR: research failed for every target")
 connection.close()
 
 total = sum(len(result["cves"]) for result in results)

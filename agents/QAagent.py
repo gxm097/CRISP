@@ -1,3 +1,4 @@
+import argparse
 import json
 import psycopg
 from psycopg.rows import dict_row
@@ -9,20 +10,23 @@ DSN = psycopg.connect(
     password = "crisppassword"
 )
 
-def getAnalysisResult():
+def getAnalysisResult(assessmentID):
     with DSN.cursor(row_factory=dict_row) as cursor:
+        # no assessment id = every assessment
         cursor.execute("""
             SELECT
-                AnalysisResultID AS "analysisID",
-                CorrelationID AS "correlationID",
-                VulnerabilityStatus AS "vulnerabilityStatus",
-                Confidence AS "confidence",
-                SupportingEvidence AS "supportingEvidence",
-                MissingInformation AS "missingInformation",
-                Recommendations AS "recommendations"
-            FROM AnalystResult
-            ORDER BY AnalysisResultID DESC;
-        """)
+                ar.AnalysisResultID AS "analysisID",
+                ar.CorrelationID AS "correlationID",
+                ar.VulnerabilityStatus AS "vulnerabilityStatus",
+                ar.Confidence AS "confidence",
+                ar.SupportingEvidence AS "supportingEvidence",
+                ar.MissingInformation AS "missingInformation",
+                ar.Recommendations AS "recommendations"
+            FROM AnalystResult ar
+            JOIN Correlation c ON c.CorrelationID = ar.CorrelationID
+            WHERE %s::int IS NULL OR c.AssessmentID = %s
+            ORDER BY ar.AnalysisResultID DESC;
+        """, (assessmentID, assessmentID))
 
         rows = cursor.fetchall()
     return rows
@@ -135,9 +139,28 @@ def getPriorityScore(vulnerabilityID):
             """, (vulnerabilityID,))
             row = cursor.fetchone()
     
-    if row is None:
-        return None
-    return row
+    # Priority cannot be NULL in the Finding table
+    if row is None or row[0] is None:
+        return 0
+    return row[0]
+
+def findingExists(organizationID, assetID, vulnerabilityID):
+    with DSN.cursor() as cursor:
+        cursor.execute("""
+            UPDATE Finding
+            SET LastVerified = CURRENT_TIMESTAMP
+            WHERE OrganizationID = %s
+              AND AssetID = %s
+              AND VulnerabilityID = %s;
+        """, (
+            organizationID,
+            assetID,
+            vulnerabilityID
+        ))
+        found = cursor.rowcount > 0
+
+    DSN.commit()
+    return found
 
 def saveFurtherReview(analysisResultID, reason):
     with DSN.cursor() as cursor:
@@ -189,7 +212,11 @@ def saveVerifiedFinding(organizationID, assetID, vulnerabilityID, priority):
 
     DSN.commit()
 
-analysisResult = getAnalysisResult()
+parser = argparse.ArgumentParser(description="Check the analyzer results and save the verified findings.")
+parser.add_argument("--assessment", type=int, help="only check results from this assessment id")
+args = parser.parse_args()
+
+analysisResult = getAnalysisResult(args.assessment)
 organizationID = 1
 for analysis in analysisResult:
     correlationID = analysis["correlationID"]
@@ -206,6 +233,10 @@ for analysis in analysisResult:
         reason = analysis["supportingEvidence"]
         analysisID = analysis["analysisID"]
         #saveFurtherReview(analysisID, reason)
-    elif verdict == "Verified":
-         priority = getPriorityScore(vulnerabilityID)
-         saveVerifiedFinding(organizationID, assetID, vulnerabilityID, priority)
+    elif verdict == "Verified" and analysis["vulnerabilityStatus"] == "vulnerable":
+         # a verified not_vulnerable result is not a finding
+         if not findingExists(organizationID, assetID, vulnerabilityID):
+             priority = getPriorityScore(vulnerabilityID)
+             saveVerifiedFinding(organizationID, assetID, vulnerabilityID, priority)
+
+DSN.close()

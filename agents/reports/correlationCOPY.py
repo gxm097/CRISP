@@ -1,10 +1,17 @@
 
+import argparse
 import psycopg
 from psycopg.rows import dict_row
 
 DSN = "postgresql://postgres:crisppassword@localhost:5432/crisp"
 ORGANIZATION = 1
 ASSESSMENT = 0       # 0 = newest assessment in the database
+
+parser = argparse.ArgumentParser(description="Match inventory assets to researched vulnerabilities.")
+parser.add_argument("--assessment", type=int, help="assessment id to save the correlations under")
+args = parser.parse_args()
+if args.assessment:
+    ASSESSMENT = args.assessment
 
 FILENAME_PRODUCTS = ["ContractsReport", "software export"]
 
@@ -283,6 +290,7 @@ print("\n")
 for correlation in correlations:
     if not correlation["vulnerable"]:
         continue
+    affected = "unknown range"
     if correlation["matchedRange"] is not None:
         affected = (str(correlation["matchedRange"]["versionStart"] or "no start")
                     + " to " + str(correlation["matchedRange"]["versionEnd"] or "no end"))
